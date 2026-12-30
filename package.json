@@ -18,10 +18,12 @@
   },
   "scripts": {
     "vp": "effect-tsgo vp",
-    "check": "pnpm lint && pnpm test && pnpm build",
+    "check": "pnpm build && pnpm lint && pnpm test && pnpm build:example",
     "lint": "effect-tsgo vp check --deny-warnings",
     "test": "vp test run",
     "build": "vp pack --fail-on-warn",
+    "build:example": "vp build examples/pocket-tides --base ./",
+    "play": "pnpm build && vp dev examples/pocket-tides",
     "fmt": "vp fmt"
   },
   "dependencies": {

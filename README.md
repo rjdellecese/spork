@@ -12,12 +12,23 @@ Use Node.js 24 and pnpm 12.11.2. From the repository root:
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm check
+pnpm play
 ```
 
-`pnpm check` runs the same checks as GitHub Actions: `pnpm lint` (format, type and
-lint checks), `pnpm test` and `pnpm build` (ES modules and declarations in `dist/`).
-Use `pnpm fmt` to format changes.
+Open the local URL Vite+ prints. **Pocket Tides** is a complete game built on the
+two public exports. Tap Play or press Space, then tap ahead of a fish or aim with
+← → and press Space to cast. Catch 30 points in 45 seconds. Red puffers cost
+three seconds. P pauses, R restarts and M toggles sound.
+
+**[Walk through the game and start your own](examples/pocket-tides/README.md)**
+or try the minimal example below.
+
+`pnpm play` builds Spork before starting the example. `pnpm check` runs the
+same sequence as GitHub Actions: `pnpm build` (ES modules and declarations in
+`dist/`), `pnpm lint` (format, types and lint), `pnpm test`, then
+`pnpm build:example` (production game in `examples/pocket-tides/dist/`).
+Build first if running individual checks in a new checkout. Use `pnpm fmt`
+to format changes.
 
 The private ESM package exports `spork` (no DOM required) and `spork/browser`.
 After building, run `pnpm pack` and install the resulting tarball alongside
