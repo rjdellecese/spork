@@ -14,5 +14,5 @@ export default defineConfig({
     categories: { correctness: "error" },
     rules,
   },
-  pack: { entry: ["src/index.ts"], dts: true },
+  pack: { entry: ["src/index.ts", "src/browser.ts"], dts: true },
 });

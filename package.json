@@ -1,7 +1,21 @@
 {
   "name": "spork",
+  "version": "0.1.0",
   "private": true,
+  "files": [
+    "dist"
+  ],
   "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "import": "./dist/index.mjs"
+    },
+    "./browser": {
+      "types": "./dist/browser.d.mts",
+      "import": "./dist/browser.mjs"
+    }
+  },
   "scripts": {
     "vp": "effect-tsgo vp",
     "check": "pnpm lint && pnpm test && pnpm build",
