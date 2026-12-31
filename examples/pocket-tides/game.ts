@@ -123,7 +123,7 @@ const act = (model: Model, input: Message): Transition<Model, Message> => {
         break;
       }
       case "Record":
-        return { model: { ...model, best: input.best } };
+        return { model: { ...model, best: Math.max(model.best, input.best) } };
       case "Resize":
         if (model.size.width === input.size.width && model.size.height === input.size.height)
           return { model };

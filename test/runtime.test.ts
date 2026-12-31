@@ -1,4 +1,4 @@
-import { Array, Deferred, Effect, Fiber, Ref, Stream } from "effect";
+import { Array, Deferred, Effect, Fiber, Number, Ref, Stream, String as Str } from "effect";
 import { expect, it } from "vite-plus/test";
 import { embed, make, run, type Component, type Subscriptions } from "../src/index";
 
@@ -119,6 +119,111 @@ it("discards messages queued during a command when the emitting key unmounts", (
     expect(last.model).toBe("1done2");
   }).pipe(Effect.runPromise));
 
+it("draws and reads input while commands overlap, then dispatches results once before streams and input", () =>
+  Effect.gen(function* () {
+    const gate = yield* Deferred.make<string>();
+    const released = yield* Deferred.make<void>();
+    const slow = gate.pipe(
+      Deferred.await,
+      Effect.tap(() => Deferred.succeed(released, undefined)),
+    );
+    const game = make<string, string>({
+      init: () => "",
+      update: (model, event) =>
+        event._tag === "Message"
+          ? { model: model + event.value }
+          : {
+              model: model + event.tick,
+              commands: event.tick === 1 ? [slow, Effect.succeed("B")] : [],
+            },
+      subscriptions: (model): Subscriptions<string> =>
+        Str.endsWith(model, "2") ? { ready: Stream.succeed("S") } : {},
+      view: (model) => ({ world: [], background: model }),
+    });
+    const draws: Array<string> = [];
+    const last = yield* run(game, {
+      frames: Stream.make(0, 17, 34, 51, 68),
+      read: () => ["!"],
+      render: Effect.fnUntraced(function* (scene) {
+        draws.push(scene.background ?? "");
+        if (draws.length === 3) {
+          yield* Deferred.succeed(gate, "A");
+          yield* Deferred.await(released);
+        }
+      }),
+    });
+    expect(draws).toEqual(["", "!1", "!1B!2", "!1B!2AS!3", "!1B!2AS!3!4"]);
+    expect(last.pending).toEqual([]);
+  }).pipe(Effect.runPromise));
+
+it("backpressures a burst without blocking the host or dropping completions", () =>
+  Effect.gen(function* () {
+    const burst = Array.makeBy(1025, (i) => Effect.succeed(i));
+    const game = make<number, number>({
+      init: () => 0,
+      update: (model, event) => {
+        if (event._tag === "Tick") return { model, commands: event.tick === 1 ? burst : [] };
+        expect(event.value).toBe(model);
+        return { model: model + 1 };
+      },
+      view: (model) => ({ world: [], background: String(model) }),
+    });
+    const draws: Array<string> = [];
+    yield* run(game, {
+      frames: Stream.make(0, 17, 34, 51),
+      render: (scene) => Effect.sync(() => draws.push(scene.background ?? "")),
+    });
+    expect(draws).toEqual(["0", "0", "1024", "1025"]);
+  }).pipe(Effect.runPromise));
+
+it("reports a command failure without another frame and interrupts its sibling", () =>
+  Effect.gen(function* () {
+    const gate = yield* Deferred.make<never, "offline">();
+    const closed = yield* Deferred.make<void>();
+    const wait = Effect.ensuring(Effect.never, Deferred.succeed(closed, undefined));
+    const game = make<number, never, "offline">({
+      init: () => 0,
+      update: () => ({ model: 1, commands: [wait, Deferred.await(gate)] }),
+      view: (model) => ({ world: [], background: String(model) }),
+    });
+    const error = yield* Effect.flip(
+      run(game, {
+        frames: Stream.concat(Stream.make(0, 17), Stream.never),
+        render: (scene) =>
+          scene.background === "1" ? Deferred.fail(gate, "offline") : Effect.void,
+      }),
+    );
+    const interrupted = yield* Deferred.isDone(closed);
+    expect(error).toBe("offline");
+    expect(interrupted).toBe(true);
+  }).pipe(Effect.runPromise));
+
+it("surfaces immediate command failures even on the last tick", () =>
+  Effect.gen(function* () {
+    const game = make<number, never, "failed">({
+      init: () => 0,
+      update: (model) => ({ model, commands: [Effect.fail("failed")] }),
+    });
+    const error = yield* Effect.flip(
+      run(game, { frames: Stream.make(0, 17), render: () => Effect.void }),
+    );
+    expect(error).toBe("failed");
+  }).pipe(Effect.runPromise));
+
+it("interrupts outstanding commands when a finite host ends", () =>
+  Effect.gen(function* () {
+    const closed = yield* Ref.make(0);
+    const wait = Effect.ensuring(Effect.never, Ref.update(closed, Number.increment));
+    const game = make<number, never>({
+      init: () => 0,
+      update: (model) => ({ model, commands: [wait] }),
+    });
+    const last = yield* run(game, { frames: Stream.make(0, 51), render: () => Effect.void });
+    const count = yield* Ref.get(closed);
+    expect(last.tick).toBe(3);
+    expect(count).toBe(3);
+  }).pipe(Effect.runPromise));
+
 it("surfaces a subscription failure even when no frames arrive", () =>
   Effect.gen(function* () {
     const game = make<number, never, "offline">({
@@ -165,7 +270,10 @@ it("interrupts a blocked command and releases its subscription on shutdown", () 
       }),
     });
     const fiber = yield* Effect.forkChild(
-      run(game, { frames: Stream.make(0, 20), render: () => Effect.void }),
+      run(game, {
+        frames: Stream.concat(Stream.make(0, 20), Stream.never),
+        render: () => Effect.void,
+      }),
     );
     yield* Deferred.await(entered);
     yield* Fiber.interrupt(fiber);

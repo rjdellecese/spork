@@ -64,3 +64,21 @@ it("propagates command failures and skips later effects", () =>
     expect(error).toBe("blocked");
     expect(after).toBe(1);
   }).pipe(Effect.runPromise));
+
+it("advances without executing commands and replays completions on recorded ticks", () => {
+  const command = Effect.die("should not run");
+  const game = make<string, string>({
+    init: () => "",
+    update: (model, event) =>
+      event._tag === "Message"
+        ? { model: model + event.value }
+        : { model: model + event.tick, commands: event.tick === 1 ? [command] : [] },
+  });
+  const first = game.advance(game.start());
+  expect(first.commands).toEqual([command]);
+  const second = game.advance(first.frame, ["A"]);
+  expect(second.frame).toEqual({ tick: 2, model: "1A2", pending: [] });
+  const replay = () => game.advance({ ...second.frame, pending: ["B"] }, ["C"]);
+  expect(replay().frame).toEqual({ tick: 3, model: "1A2BC3", pending: [] });
+  expect(replay()).toEqual(replay());
+});

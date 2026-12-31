@@ -74,6 +74,14 @@ export interface Frame<Model, Message> {
 export interface Program<Model, Message, E = never, R = never> {
   readonly hz: number;
   readonly start: () => Frame<Model, Message>;
+  readonly advance: (
+    frame: Frame<Model, Message>,
+    inputs?: ReadonlyArray<Message>,
+    sound?: (tone: Tone) => void,
+  ) => {
+    readonly frame: Frame<Model, Message>;
+    readonly commands: ReadonlyArray<Effect.Effect<Message, E, R>>;
+  };
   readonly step: (
     frame: Frame<Model, Message>,
     inputs?: ReadonlyArray<Message>,
@@ -90,11 +98,11 @@ export const make = <Model, Message, E = never, R = never>(
   if (!(hz > 0 && hz <= 1000)) throw new RangeError("Expected 0 < hz <= 1000");
   const start = (): Frame<Model, Message> => ({ tick: 0, model: game.init(), pending: [] });
 
-  const step = Effect.fn("Spork.step")(function* (
+  const advance = (
     frame: Frame<Model, Message>,
     inputs: ReadonlyArray<Message> = [],
     sound?: (tone: Tone) => void,
-  ): Effect.fn.Return<Frame<Model, Message>, E, R> {
+  ) => {
     let model = frame.model;
     const commands: Array<Effect.Effect<Message, E, R>> = [];
     const dispatch = (event: Event<Message>) => {
@@ -111,13 +119,23 @@ export const make = <Model, Message, E = never, R = never>(
     }
     const tick = frame.tick + 1;
     dispatch({ _tag: "Tick", tick, dt: 1 / hz });
-    const pending = yield* Effect.all(commands, { concurrency: 1 });
-    return { tick, model, pending };
+    return { frame: { tick, model, pending: [] }, commands };
+  };
+
+  const step = Effect.fn("Spork.step")(function* (
+    frame: Frame<Model, Message>,
+    inputs?: ReadonlyArray<Message>,
+    sound?: (tone: Tone) => void,
+  ): Effect.fn.Return<Frame<Model, Message>, E, R> {
+    const next = advance(frame, inputs, sound);
+    const pending = yield* Effect.all(next.commands, { concurrency: 1 });
+    return { ...next.frame, pending };
   });
 
   return {
     hz,
     start,
+    advance,
     step,
     view: game.view ?? (() => ({ world: [] })),
     subscriptions: game.subscriptions ?? (() => ({})),
