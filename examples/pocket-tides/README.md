@@ -44,9 +44,11 @@ Open the URL printed by Vite+. No asset server, API keys or account required.
    art](art/). The browser host loads the images and draws the scene.
 5. **Commands.** A new record at the bell returns an Effect in `commands`.
    The browser adapter tries local storage, falling back to this session if
-   storage is blocked. Spork runs it once after the tick and delivers the
-   `Record` message before the next tick's input. Commands block the next
-   step; keep them short.
+   storage is blocked. Spork starts it once after the tick without waiting
+   to draw. The `Record` message arrives before input on the first tick
+   after completion. Local storage is synchronous, but a slower save could
+   finish after a restart. `act` keeps the larger record even if replies
+   arrive out of order.
 6. **Subscriptions.** `viewport` is a keyed Effect Stream, not a command on
    every tick. `mount` starts it once, keeps it while its key is present and
    interrupts it on teardown. A changed canvas size sends `Resize`: the

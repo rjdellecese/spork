@@ -1,4 +1,4 @@
-import { Array, Effect, Option, Stream } from "effect";
+import { Array, Deferred, Effect, Option, Stream } from "effect";
 import { run, type Tone } from "spork";
 import { expect, it } from "vite-plus/test";
 import { game, type Message } from "../examples/pocket-tides/game";
@@ -88,4 +88,40 @@ it("reaches the goal using real casts, saves once at the bell, and keeps the rec
     expect(replay.model.mode).toBe("playing");
     expect(replay.model.score).toBe(0);
     expect(replay.model.best).toBe(frame.model.score);
+  }).pipe(Effect.runPromise));
+
+it("allows restart during a live save and never lowers the record for a stale reply", () =>
+  Effect.gen(function* () {
+    const release = yield* Deferred.make<void>();
+    const saved = yield* Deferred.make<number>();
+    const g = game({
+      ...port,
+      save: (score) =>
+        release.pipe(
+          Deferred.await,
+          Effect.andThen(Deferred.succeed(saved, score)),
+          Effect.as(score),
+        ),
+    });
+    const playing = g.advance(g.start(), ["Cast"]).frame;
+    const model = { ...playing.model, left: 0.001, score: target };
+    let draws = 0;
+    const last = yield* run(
+      { ...g, start: () => ({ ...playing, model }) },
+      {
+        frames: Stream.make(0, 17, 34, 51),
+        read: (): ReadonlyArray<Message> => (draws === 2 ? ["Restart"] : []),
+        render: Effect.fnUntraced(function* () {
+          if (++draws === 3) {
+            yield* Deferred.succeed(release, undefined);
+            yield* Deferred.await(saved);
+          }
+        }),
+      },
+    );
+    expect(last.model.mode).toBe("playing");
+    expect(last.model.score).toBe(0);
+    expect(last.model.best).toBe(target);
+    const stale = g.advance(last, [{ _tag: "Record", best: target - 1 }]);
+    expect(stale.frame.model.best).toBe(target);
   }).pipe(Effect.runPromise));

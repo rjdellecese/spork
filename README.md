@@ -105,24 +105,51 @@ and `BrowserError` has `stage` (`canvas`, `asset` or `render`) and `detail`.
 
 ## Update and lifecycle
 
-- Each step delivers the prior frame’s pending command results, then inputs,
-  then one `Tick` starting at 1. `dt` is **seconds** at `hz` (default 60;
+- Spork calls `update` serially for each message, then for one `Tick` starting
+  at 1. `dt` is **seconds** at `hz` (default 60;
   set a rate above zero and at most 1000). Messages are `{ _tag: "Message",
   value }`; choose a tagged union for `value` when handling several actions.
-- Return `{ model, commands?, sounds? }`. Commands are Effects producing
-  messages, executed in order after the tick. A failure stops the step;
-  effects already run are not rolled back. Commands **block the next step**.
-  Keep them short; use subscriptions for concurrent work. Provide services
-  with `Effect.provide` or `Effect.provideService` before running.
+- Return `{ model, commands?, sounds? }`. Keep movement and collision in
+  `update`. The host plays sound cues directly. Commands are one-shot Effects
+  producing messages. Provide services with `Effect.provide` or
+  `Effect.provideService` before running.
+- **Live (`run` and `mount`):** after a tick, the host starts each command in
+  its own supervised fiber. It doesn't wait for results to draw or advance.
+  At each tick boundary it drains **completed commands in arrival order,
+  active subscription messages, then host input**, followed by `Tick`. A
+  command never calls `update` itself. Even an immediate result waits until
+  the next tick, which can be in the same catch-up batch. A slow command
+  can finish many ticks later, after a newer one. Include request IDs in
+  messages and ignore obsolete replies in `update` when order matters.
+- The command inbox holds 1,024 messages. Extra producers wait for space,
+  not the simulation. This doesn't limit launches: gate requests in the model
+  or batch work instead of issuing unbounded commands each tick. Fibers share
+  the JS thread; synchronous CPU work can still delay drawing.
+- A command failure or defect stops the host, even without another frame.
+  Convert expected errors to messages within the command to keep playing.
+  A command that interrupts itself sends no message. Other commands may
+  already have started; there is no rollback. On failure,
+  interruption or end of the frame stream, the host interrupts remaining
+  fibers and discards undelivered results. The returned frame has no pending
+  work.
 - `subscriptions(model)` returns a record of Streams. Hosts reconcile keys at
   startup and after each step. A key stays mounted even when a finite stream
   completes. Change its key to restart with new parameters; remove it to
   interrupt it and discard queued emissions. For example, while `loading` is
   true return `{ load: Stream.fromEffect(fetchLevel) }`; otherwise return `{}`.
-  Stream messages precede host input. A shared inbox backpressures streams
-  at 1,024 messages between ticks. Stream failures stop the host.
-- `step` doesn't start subscriptions or render. Pass `step(frame, inputs, onTone)`
-  to collect sound cues. Use `run(game, { frames, render, read?, sound? })` to
+  Streams share a separate 1,024-message inbox with backpressure. Stream
+  failures stop the host.
+- **Headless:** `advance(frame, inputs, onTone)` is synchronous. It consumes
+  `frame.pending`, then `inputs`, then `Tick`, returning `{ frame, commands }`
+  with an empty `frame.pending` and **without executing commands**. For replay,
+  ignore the returned Effects and supply the recorded messages in order on
+  their delivery ticks. For example, `game.advance({ ...frame, pending: replies },
+  inputs)` injects recorded replies before stream and input messages.
+  `step(frame, inputs, onTone)` remains an Effect for tests that want to run
+  commands: it awaits them serially, stops on the first failure, and puts
+  results in the returned frame’s `pending` for the next step. Neither API
+  starts subscriptions or renders; `onTone` is optional.
+- Use `run(game, { frames, render, read?, sound? })` to
   exercise the full lifecycle with a Stream of monotonic millisecond timestamps
   and an Effectful renderer. It draws the initial scene, then draws once per
   batch of ticks. The first timestamp sets the origin. After a stall it runs at

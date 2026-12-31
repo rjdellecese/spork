@@ -1,4 +1,4 @@
-import { Array, Deferred, Effect, FiberMap, Queue, Record, Stream } from "effect";
+import { Deferred, Effect, FiberMap, FiberSet, Queue, Record, Stream } from "effect";
 import type { Frame, Program, Scene, Tone } from "./index";
 
 export interface Host<Message, E = never, R = never> {
@@ -15,25 +15,29 @@ export const run = Effect.fn("Spork.run")(function* <Model, Message, E, R, HE, H
   host: Host<Message, HE, HR>,
 ) {
   let frame = game.start();
-  const fibers = yield* FiberMap.make<string, void, E>();
+  const subscriptions = yield* FiberMap.make<string, void, E>();
+  const commands = yield* FiberSet.make<boolean, E>();
+  const completions = yield* Queue.bounded<Message>(1024);
+  const publish = (value: Message) => Queue.offer(completions, value);
   const active = new Set<string>();
   const inbox = yield* Queue.bounded<{ key: string; value: Message }>(1024);
   const checkFailure = Effect.fnUntraced(function* () {
-    if (yield* Deferred.isDone(fibers.deferred)) yield* FiberMap.join(fibers);
+    if (yield* Deferred.isDone(commands.deferred)) yield* FiberSet.join(commands);
+    if (yield* Deferred.isDone(subscriptions.deferred)) yield* FiberMap.join(subscriptions);
   });
   const reconcile = Effect.fnUntraced(function* () {
     const streams = game.subscriptions(frame.model);
     for (const key of active) {
       if (!Record.has(streams, key)) {
         active.delete(key);
-        yield* FiberMap.remove(fibers, key);
+        yield* FiberMap.remove(subscriptions, key);
       }
     }
     for (const [key, stream] of Record.toEntries(streams)) {
       if (active.has(key)) continue;
       active.add(key);
       const consume = Stream.runForEach(stream, (value) => Queue.offer(inbox, { key, value }));
-      yield* FiberMap.run(fibers, key, consume, { startImmediately: true });
+      yield* FiberMap.run(subscriptions, key, consume, { startImmediately: true });
       yield* checkFailure();
     }
   });
@@ -58,13 +62,18 @@ export const run = Effect.fn("Spork.run")(function* <Model, Message, E, R, HE, H
         if (ticks === 0) return;
         credit -= ticks * 1000;
         for (let i = 0; i < Math.min(5, ticks); i++) {
+          const inputs = yield* Queue.clear(completions);
           const batch = yield* Queue.clear(inbox);
-          const messages = Array.filter(batch, (event) => active.has(event.key));
-          const inputs = Array.appendAll(
-            Array.map(messages, (event) => event.value),
-            host.read?.() ?? [],
-          );
-          frame = yield* game.step(frame, inputs, host.sound);
+          for (const { key, value } of batch) {
+            if (active.has(key)) inputs.push(value);
+          }
+          for (const value of host.read?.() ?? []) inputs.push(value);
+          const next = game.advance(frame, inputs, host.sound);
+          frame = next.frame;
+          for (const command of next.commands) {
+            yield* command.pipe(Effect.flatMap(publish), FiberSet.run(commands));
+          }
+          yield* checkFailure();
           yield* reconcile();
         }
         yield* host.render(game.view(frame.model));
@@ -74,5 +83,9 @@ export const run = Effect.fn("Spork.run")(function* <Model, Message, E, R, HE, H
     return frame;
   });
 
-  return yield* Effect.raceFirst(play(), FiberMap.join(fibers).pipe(Effect.andThen(Effect.never)));
+  return yield* Effect.raceAllFirst([
+    play(),
+    FiberMap.join(subscriptions).pipe(Effect.andThen(Effect.never)),
+    FiberSet.join(commands).pipe(Effect.andThen(Effect.never)),
+  ]);
 }, Effect.scoped);
